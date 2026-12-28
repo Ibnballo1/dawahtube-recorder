@@ -51,6 +51,26 @@ describe("manifest", () => {
     };
     expect(parseManifest(serializeManifest(f))).toEqual(f);
   });
+  it("round-trips an imported file", () => {
+    const f: SessionManifest = {
+      ...base,
+      status: "finalized",
+      parts: [],
+      source: "import",
+      final: {
+        fileName: "original.ogg",
+        mime: "audio/ogg",
+        originalName: "PTT-20261224-WA0003.opus",
+        sizeBytes: 100,
+        durationSec: 30,
+        frames: 0,
+        avgKbps: 27,
+        finalizedAt: 5,
+        stopReason: "user",
+      },
+    };
+    expect(parseManifest(serializeManifest(f))).toEqual(f);
+  });
   it("rejects torn or wrong-shaped JSON instead of crashing", () => {
     expect(parseManifest('{"version":1,"seq":3,"id":"s1"')).toBeNull();
     expect(parseManifest("")).toBeNull();

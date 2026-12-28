@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { Stack } from "expo-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -7,6 +7,10 @@ import { colors, FullMessage } from "@/core/ui";
 import { AccountContext } from "@/features/auth/AccountContext";
 import { useAccount } from "@/features/auth/useAccount";
 import { useUploadRunner } from "@/features/upload/useUploads";
+import { useSettings } from "@/features/settings/settings";
+import { installCrashLogger } from "@/features/diagnostics/crashLogger";
+import { logEvent } from "@/features/diagnostics/diagLog";
+import { listManifests } from "@/features/recording/sessionStore";
 
 export default function RootLayout() {
   const [client] = useState(() => new QueryClient());
@@ -20,6 +24,23 @@ export default function RootLayout() {
 function Gate() {
   const account = useAccount();
   const { state } = account;
+  const { onboardingDone } = useSettings();
+  useEffect(() => {
+    installCrashLogger();
+  }, []);
+  const kind = state.kind;
+  useEffect(() => {
+    if (kind !== "ready") return;
+    try {
+      // A recording that needs recovery at launch means the phone or the app stopped it: worth knowing for support.
+      const unfinished = listManifests().filter(
+        (m) => m.status !== "finalized",
+      ).length;
+      logEvent("app_ready", { unfinishedRecordings: unfinished });
+    } catch (e) {
+      console.warn("[diag] launch check failed", e);
+    }
+  }, [kind]);
   useUploadRunner({
     enabled: state.kind === "ready",
     userId: account.cache?.userId ?? null,
@@ -82,10 +103,33 @@ function Gate() {
         <Stack.Protected guard={state.kind === "waiting"}>
           <Stack.Screen name="waiting" />
         </Stack.Protected>
-        <Stack.Protected guard={state.kind === "ready"}>
+        <Stack.Protected guard={state.kind === "ready" && !onboardingDone}>
+          <Stack.Screen name="welcome" />
+        </Stack.Protected>
+        <Stack.Protected guard={state.kind === "ready" && onboardingDone}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="lab" />
           <Stack.Screen name="recording" />
+        </Stack.Protected>
+        <Stack.Protected guard={state.kind === "ready"}>
+          <Stack.Screen
+            name="sound-check"
+            options={{
+              headerShown: true,
+              title: "Sound check",
+              headerStyle: { backgroundColor: colors.card },
+              headerTintColor: colors.text,
+            }}
+          />
+          <Stack.Screen
+            name="handle-share"
+            options={{
+              headerShown: true,
+              title: "Import",
+              headerStyle: { backgroundColor: colors.card },
+              headerTintColor: colors.text,
+            }}
+          />
         </Stack.Protected>
       </Stack>
     </AccountContext.Provider>

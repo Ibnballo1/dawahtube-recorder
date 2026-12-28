@@ -29,6 +29,8 @@ export interface PartRef {
 
 export interface FinalInfo {
   fileName: string; // inside the session folder
+  mime?: string; // absent = audio/aac (recorded in the app); set for imported files
+  originalName?: string; // imported files: the name the file had when it was picked or shared
   sizeBytes: number;
   durationSec: number;
   frames: number;
@@ -51,6 +53,7 @@ export interface SessionManifest {
   appVersion: string;
   deviceModel: string | null;
   final: FinalInfo | null;
+  source?: "import"; // absent = recorded in the app
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
@@ -93,6 +96,8 @@ function parseFinal(v: unknown): FinalInfo | null {
     avgKbps: v.avgKbps,
     finalizedAt: v.finalizedAt,
     stopReason: reason,
+    ...(str(v.mime) ? { mime: v.mime } : {}),
+    ...(str(v.originalName) ? { originalName: v.originalName } : {}),
   };
 }
 
@@ -160,6 +165,7 @@ export function parseManifest(text: string): SessionManifest | null {
         ? (j.deviceModel as string | null)
         : null,
     final,
+    ...(j.source === "import" ? { source: "import" as const } : {}),
   };
 }
 

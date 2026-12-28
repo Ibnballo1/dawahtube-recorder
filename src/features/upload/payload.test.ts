@@ -175,3 +175,21 @@ describe("response parsing", () => {
     expect(parseCreated({ id: 5 })).toBeNull();
   });
 });
+
+describe("other file types (imports)", () => {
+  it("presign and confirm carry the file's own mime type", () => {
+    expect(buildPresignBody("u", 5, "audio/mp4").mimeType).toBe("audio/mp4");
+    expect(
+      buildConfirmBody("u", 5, 90_400, "a.m4a", "audio/mp4").mimeType,
+    ).toBe("audio/mp4");
+  });
+  it("the signed Content-Type must match the type that was asked for", () => {
+    const ok = {
+      alreadyUploaded: false,
+      uploadUrl: "https://x.r2.cloudflarestorage.com/k?sig=1",
+      headers: { "Content-Type": "audio/mp4" },
+    };
+    expect(parsePresign(ok, "audio/mp4")).toEqual(ok);
+    expect(parsePresign(ok)).toBeNull(); // default is audio/aac
+  });
+});

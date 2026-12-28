@@ -20,6 +20,7 @@ import {
   SearchPicker,
   type PickItem,
 } from "@/features/recording/components/SearchPicker";
+import { mimeOf } from "@/features/import/importFormats";
 import { StatusChip } from "@/features/recording/components/StatusChip";
 import {
   UploadCard,
@@ -190,7 +191,9 @@ export default function RecordingDetail() {
       if (!file || !file.exists) throw new Error("The audio file is missing.");
       if (!(await Sharing.isAvailableAsync()))
         throw new Error("Sharing is not available on this phone.");
-      await Sharing.shareAsync(file.uri, { mimeType: "audio/aac" });
+      await Sharing.shareAsync(file.uri, {
+        mimeType: mimeOf(manifest.final?.mime),
+      });
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     }
@@ -249,6 +252,9 @@ export default function RecordingDetail() {
         </Body>
         <Row>
           <StatusChip label="Saved on device" tone="muted" />
+          {manifest.source === "import" ? (
+            <StatusChip label="Imported" tone="info" />
+          ) : null}
           <UploadChips sessionId={manifest.id} ready={problems.length === 0} />
         </Row>
         <Muted>
@@ -345,7 +351,7 @@ export default function RecordingDetail() {
               meta.episodeNumber === null ? "" : String(meta.episodeNumber)
             }
             keyboardType="number-pad"
-            maxLength={4}
+            maxLength={3}
             onChangeText={(t) => {
               const d = t.replace(/\D/g, "");
               update({ episodeNumber: d ? parseInt(d, 10) : null });
@@ -422,6 +428,7 @@ export default function RecordingDetail() {
         sessionId={manifest.id}
         ready={problems.length === 0}
         sizeBytes={fin.sizeBytes}
+        mime={fin.mime}
       />
 
       <Btn label="Share audio file" kind="quiet" onPress={() => void share()} />

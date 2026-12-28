@@ -90,19 +90,20 @@ export function buildCreateBody(i: {
   return body;
 }
 
-export const buildPresignBody = (submissionId: string, sizeBytes: number) => ({
-  clientSubmissionId: submissionId,
-  mimeType: MIME,
-  sizeBytes,
-});
+export const buildPresignBody = (
+  submissionId: string,
+  sizeBytes: number,
+  mime: string = MIME,
+) => ({ clientSubmissionId: submissionId, mimeType: mime, sizeBytes });
 export const buildConfirmBody = (
   submissionId: string,
   sizeBytes: number,
   durationMs: number,
   filename: string,
+  mime: string = MIME,
 ) => ({
   clientSubmissionId: submissionId,
-  mimeType: MIME,
+  mimeType: mime,
   sizeBytes,
   durationSecs: Math.max(1, Math.round(durationMs / 1000)),
   filename,
@@ -120,7 +121,7 @@ export type Presign =
       headers: Record<string, string>;
     };
 
-export function parsePresign(v: unknown): Presign | null {
+export function parsePresign(v: unknown, mime: string = MIME): Presign | null {
   if (!isRec(v)) return null;
   if (v.alreadyUploaded === true)
     return typeof v.assetId === "string" && v.assetId
@@ -136,7 +137,7 @@ export function parsePresign(v: unknown): Presign | null {
   const headers: Record<string, string> = {};
   for (const [k, val] of Object.entries(v.headers))
     if (typeof val === "string") headers[k] = val;
-  return headers["Content-Type"] === MIME
+  return headers["Content-Type"] === mime
     ? { alreadyUploaded: false, uploadUrl: v.uploadUrl, headers }
     : null;
 }

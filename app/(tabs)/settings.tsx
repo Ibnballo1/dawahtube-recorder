@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { Alert, Switch, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { Alert, AppState, Switch, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import Constants from "expo-constants";
@@ -23,6 +23,10 @@ import { QUALITY_PRESETS, type Quality } from "@/features/recording/presets";
 import { listManifests } from "@/features/recording/sessionStore";
 import { updateSettings, useSettings } from "@/features/settings/settings";
 import { useUploadStore } from "@/features/upload/useUploads";
+import { BatteryGuideCard } from "@/features/diagnostics/BatteryGuideCard";
+import { PinGate, SecurityCard } from "@/features/security/PinUi";
+import { lockNow, usePin } from "@/features/security/pinStore";
+import { exportDiagnostics } from "@/features/diagnostics/exportDiagnostics";
 
 const QUALITIES: { id: Quality; name: string }[] = [
   { id: "smallest", name: "Smallest" },
@@ -30,16 +34,18 @@ const QUALITIES: { id: Quality; name: string }[] = [
   { id: "best", name: "Best" },
 ];
 
-export default function SettingsTab() {
+function SettingsContent() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { cache } = useAccountContext();
-  const { quality, wifiOnly } = useSettings();
+  const { quality, wifiOnly, haptics } = useSettings();
   const up = useUploadStore();
   const jobs = Object.values(up.jobs);
   const uploadedCount = jobs.filter((j) => j.serverId).length;
   const waitingCount = jobs.length - uploadedCount;
   const [error, setError] = useState<string | null>(null);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagMsg, setDiagMsg] = useState<string | null>(null);
   const [storage, setStorage] = useState<{
     count: number;
     bytes: number;
@@ -143,6 +149,60 @@ export default function SettingsTab() {
           {waitingCount} waiting, {uploadedCount} uploaded
         </Muted>
       </Card>
+      <SecurityCard />
+      <Card>
+        <Title>Help</Title>
+        <Btn
+          label="Do a sound check"
+          kind="quiet"
+          onPress={() => router.push("/sound-check")}
+        />
+        <Btn
+          label="Show the first-use tips again"
+          kind="quiet"
+          onPress={() => updateSettings({ onboardingDone: false })}
+        />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <Switch
+            accessibilityLabel="Vibration feedback"
+            value={haptics}
+            onValueChange={(v) => updateSettings({ haptics: v })}
+            trackColor={{ true: colors.primary, false: colors.border }}
+            thumbColor={colors.text}
+          />
+          <View style={{ flex: 1 }}>
+            <Body>Short vibrations for start, pause, stop and markers</Body>
+          </View>
+        </View>
+      </Card>
+      <BatteryGuideCard />
+      <Card>
+        <Title>Support</Title>
+        <Muted>
+          If something went wrong, export the diagnostics and send the file to
+          the Da'wahTube team. It has no audio, passwords or e-mail addresses.
+        </Muted>
+        <Btn
+          label={diagBusy ? "Preparing..." : "Export diagnostics"}
+          kind="quiet"
+          disabled={diagBusy}
+          onPress={() => {
+            setDiagBusy(true);
+            setDiagMsg(null);
+            exportDiagnostics({
+              userId: cache?.userId ?? null,
+              canRecord: cache?.canRecord ?? null,
+            })
+              .catch((e: unknown) =>
+                setDiagMsg(
+                  e instanceof Error ? e.message : "Could not export.",
+                ),
+              )
+              .finally(() => setDiagBusy(false));
+          }}
+        />
+        {diagMsg ? <Notice tone="error">{diagMsg}</Notice> : null}
+      </Card>
       <Card>
         <Title>Account</Title>
         <Body>{cache?.name ?? cache?.email ?? "Signed out"}</Body>
@@ -167,4 +227,18 @@ export default function SettingsTab() {
       ) : null}
     </Screen>
   );
+}
+
+/** Settings is locked behind the PIN (when one is set) and locks again when the app goes to the background. */
+export default function SettingsTab() {
+  const pin = usePin();
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (a) => {
+      if (a === "background") lockNow();
+    });
+    return () => sub.remove();
+  }, []);
+  if (!pin.loaded) return null;
+  if (pin.isSet && !pin.unlocked) return <PinGate />;
+  return <SettingsContent />;
 }

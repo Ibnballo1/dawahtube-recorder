@@ -1,25 +1,35 @@
 import { useSyncExternalStore } from "react";
 
-// One bit of shared state: is a recording running right now? Other screens use it to stay out of the way
-// (no playback, no deleting) while the microphone is in use.
-let active = false;
-const listeners = new Set<() => void>();
-
-export function setRecordingActive(v: boolean): void {
-  if (active === v) return;
-  active = v;
-  listeners.forEach((l) => l());
-}
-
-export function useRecordingActive(): boolean {
-  return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => {
-        listeners.delete(cb);
-      };
+// Two bits of shared state: is a recording running, and is the pocket-mode lock on.
+// Other screens use them to stay out of the way (no playback or deleting; the tab bar hides while locked).
+const make = () => {
+  let value = false;
+  const listeners = new Set<() => void>();
+  return {
+    set(v: boolean) {
+      if (value === v) return;
+      value = v;
+      listeners.forEach((l) => l());
     },
-    () => active,
-    () => active,
-  );
-}
+    use(): boolean {
+      return useSyncExternalStore(
+        (cb) => {
+          listeners.add(cb);
+          return () => {
+            listeners.delete(cb);
+          };
+        },
+        () => value,
+        () => value,
+      );
+    },
+  };
+};
+
+const active = make();
+const locked = make();
+
+export const setRecordingActive = active.set;
+export const useRecordingActive = active.use;
+export const setRecordingLocked = locked.set;
+export const useRecordingLocked = locked.use;

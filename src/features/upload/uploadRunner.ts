@@ -3,6 +3,7 @@ import { File, UploadType } from "expo-file-system";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { api } from "@/core/api/client";
+import { logEvent } from "@/features/diagnostics/diagLog";
 import { ApiError, isApiError } from "@/core/api/envelope";
 import { authClient } from "@/features/auth/authClient";
 import { problemsForUpload } from "@/features/metadata/meta";
@@ -17,6 +18,7 @@ import { getSettings } from "@/features/settings/settings";
 import { etagFrom, etagMatchesMd5 } from "./etag";
 import { deleteJobFiles, loadJob, saveJob } from "./jobStore";
 import { networkVerdict, UNKNOWN_NET, type NetState } from "./network";
+import { extOf, isUploadable, mimeOf } from "@/features/import/importFormats";
 import {
   buildConfirmBody,
   buildCreateBody,
@@ -124,6 +126,12 @@ export function enqueue(sessionId: string, allowCellular: boolean): Result {
   const meta = loadMeta(sessionId);
   if (!m?.final || !file || !file.exists || !meta)
     return { ok: false, message: "The recording file is missing." };
+  if (!isUploadable(m.final.mime))
+    return {
+      ok: false,
+      message:
+        "The Da'wahTube server cannot accept this type of file yet. It stays on this phone.",
+    };
   const problems = problemsForUpload(
     meta,
     Math.round(m.final.durationSec * 1000),
@@ -273,6 +281,7 @@ function progress(sessionId: string, sent: number, total: number): void {
 async function processJob(start: UploadJob): Promise<void> {
   let job = start;
   let step: Step = "submit"; // pre-checks below are reported as 400 at this step: permanent until a person fixes them
+  let localCheck = true; // true until the on-phone checks pass; after that a 400 comes from the server
   cancelRequested = false;
   patch({
     current: job.sessionId,
@@ -286,19 +295,27 @@ async function processJob(start: UploadJob): Promise<void> {
       throw new ApiError("The recording file is missing from this phone.", 400);
     if (!meta) throw new ApiError("The recording details are missing.", 400);
     const durationMs = Math.round(m.final.durationSec * 1000);
+    const mime = mimeOf(m.final.mime);
+    if (!isUploadable(m.final.mime))
+      throw new ApiError(
+        "The Da'wahTube server cannot accept this type of file yet. It stays on this phone.",
+        400,
+      );
     const problems = problemsForUpload(meta, durationMs);
     if (problems.length > 0)
       throw new ApiError(problems[0] ?? "Complete the details first.", 400);
     if (file.size !== job.sizeBytes)
       job = putJob({ ...job, sizeBytes: file.size });
+    localCheck = false;
 
     if (!job.assetId) {
       step = "presign";
       const presign = parsePresign(
         await api<unknown>("/api/v1/recorder/presign", {
           method: "POST",
-          body: buildPresignBody(job.submissionId, job.sizeBytes),
+          body: buildPresignBody(job.submissionId, job.sizeBytes, mime),
         }),
+        mime,
       );
       if (!presign)
         throw new ApiError(
@@ -320,7 +337,8 @@ async function processJob(start: UploadJob): Promise<void> {
               job.submissionId,
               job.sizeBytes,
               durationMs,
-              `${job.submissionId}.aac`,
+              `${job.submissionId}.${extOf(mime)}`,
+              mime,
             ),
           }),
         );
@@ -363,14 +381,31 @@ async function processJob(start: UploadJob): Promise<void> {
       lastError: null,
       halt: null,
     });
+    logEvent("upload_ok", {
+      session: job.sessionId,
+      sizeBytes: job.sizeBytes,
+      attempts: job.attempts,
+      duplicate: created.duplicate,
+    });
     onDone?.();
   } catch (e) {
     if (cancelRequested) {
       cancelRequested = false; // paused or removed by the person: not a failure
     } else {
       const status = isApiError(e) ? e.status : 0;
-      const message = e instanceof Error ? e.message : "The upload failed.";
+      const raw = e instanceof Error ? e.message : "The upload failed.";
+      const message =
+        status === 400 && !localCheck && step === "submit"
+          ? `The server did not accept the details: ${raw} Fix them on this recording's page, then tap Retry.`
+          : raw;
       console.warn(`[upload] ${step} failed (${status}):`, message);
+      logEvent("upload_fail", {
+        session: job.sessionId,
+        step,
+        status,
+        message,
+        attempts: job.attempts,
+      });
       job = putJob(afterFailure(job, status, step, message, Date.now()));
     }
   } finally {

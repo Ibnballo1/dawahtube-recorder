@@ -11,6 +11,7 @@ import {
 } from "@/features/upload/uploadRunner";
 import { useJobView } from "@/features/upload/useUploads";
 import { useSettings } from "@/features/settings/settings";
+import { isUploadable } from "@/features/import/importFormats";
 import { StatusChip } from "./StatusChip";
 
 /** The status chips for one recording in lists: saved, then the upload state (or readiness before queuing). */
@@ -35,9 +36,10 @@ interface Props {
   sessionId: string;
   ready: boolean;
   sizeBytes: number;
+  mime?: string; // absent = recorded in the app (AAC)
 }
 
-export function UploadCard({ sessionId, ready, sizeBytes }: Props) {
+export function UploadCard({ sessionId, ready, sizeBytes, mime }: Props) {
   const { job, view, uploading, pct } = useJobView(sessionId);
   const { wifiOnly } = useSettings();
   const [msg, setMsg] = useState<string | null>(null);
@@ -59,7 +61,13 @@ export function UploadCard({ sessionId, ready, sizeBytes }: Props) {
     <Card>
       <Title>Upload for review</Title>
 
-      {!job ? (
+      {!job && !isUploadable(mime) ? (
+        <Notice tone="info">
+          This type of file cannot be uploaded yet: the Da'wahTube server needs
+          an update first. It stays safely on this phone, and you can still add
+          details and trim it.
+        </Notice>
+      ) : !job ? (
         ready ? (
           <>
             <Body>

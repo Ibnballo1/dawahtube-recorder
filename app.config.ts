@@ -24,7 +24,16 @@ const config: ExpoConfig = {
       },
     ],
     // "expo-status-bar",
-    "expo-sharing",
+    [
+      "expo-sharing",
+      {
+        android: {
+          enabled: true,
+          singleShareMimeTypes: ["audio/*", "application/ogg"],
+          multipleShareMimeTypes: ["audio/*"],
+        },
+      },
+    ],
     "expo-sqlite",
     "expo-secure-store",
     "expo-asset",

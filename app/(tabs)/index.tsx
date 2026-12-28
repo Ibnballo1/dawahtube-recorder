@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  AccessibilityInfo,
   Alert,
   BackHandler,
   Pressable,
@@ -28,7 +29,18 @@ import type { SessionManifest } from "@/features/recording/manifest";
 import { QUALITY_PRESETS } from "@/features/recording/presets";
 import { isActive } from "@/features/recording/sessionMachine";
 import { listManifests, recoveryFor } from "@/features/recording/sessionStore";
-import { setRecordingActive } from "@/features/recording/activity";
+import {
+  setRecordingActive,
+  setRecordingLocked,
+} from "@/features/recording/activity";
+import { BatteryHint } from "@/features/diagnostics/BatteryGuideCard";
+import {
+  hapticError,
+  hapticLight,
+  hapticSuccess,
+  hapticTap,
+  hapticWarning,
+} from "@/core/haptics";
 import { useRecordingSession } from "@/features/recording/useRecordingSession";
 import { useSettings } from "@/features/settings/settings";
 
@@ -48,6 +60,30 @@ export default function RecordTab() {
     setRecordingActive(active);
     return () => setRecordingActive(false);
   }, [active]);
+  // Feedback you can feel and hear (TalkBack) without looking at the phone.
+  useEffect(() => {
+    const say = (m: string) => AccessibilityInfo.announceForAccessibility(m);
+    if (phase === "recording") {
+      hapticTap();
+      say("Recording");
+    } else if (phase === "paused") {
+      hapticLight();
+      say("Paused");
+    } else if (phase === "interrupted") {
+      hapticWarning();
+      say("Recording interrupted. Your audio so far is saved.");
+    } else if (phase === "saved") {
+      hapticSuccess();
+      say("Recording saved");
+    } else if (phase === "failed") {
+      hapticError();
+      say("Recording problem");
+    }
+  }, [phase]);
+  useEffect(() => {
+    setRecordingLocked(locked);
+    return () => setRecordingLocked(false);
+  }, [locked]);
   const [unfinished, setUnfinished] = useState<SessionManifest[]>([]);
 
   const refreshUnfinished = useCallback(() => {
@@ -110,6 +146,7 @@ export default function RecordTab() {
     return (
       <Screen>
         {banners}
+        <BatteryHint />
         {phase === "failed" ? (
           <Notice tone="error">{s.state.message}</Notice>
         ) : null}
@@ -256,7 +293,11 @@ export default function RecordTab() {
                 label={m}
                 kind="quiet"
                 disabled={phase === "stopping"}
-                onPress={() => s.addMarker(m)}
+                onPress={() => {
+                  s.addMarker(m);
+                  hapticLight();
+                  AccessibilityInfo.announceForAccessibility("Marker added");
+                }}
               />
             </View>
           ))}

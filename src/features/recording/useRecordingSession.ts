@@ -33,6 +33,7 @@ import {
   type SessionEvent,
   type SessionState,
 } from "./sessionMachine";
+import { logEvent } from "@/features/diagnostics/diagLog";
 import { newId, removeSession, sizeOf, writeManifest } from "./sessionStore";
 
 class Friendly extends Error {}
@@ -108,6 +109,10 @@ export function useRecordingSession(wanted: QualityPreset): RecordingSession {
   const [freeBytes, setFreeBytes] = useState(() => Paths.availableDiskSpace);
   const [batteryPct, setBatteryPct] = useState<number | null>(null);
   const [charging, setCharging] = useState(false);
+  const batteryRef = useRef<number | null>(null);
+  batteryRef.current = batteryPct;
+  const lastHbRef = useRef(0);
+  const silentRef = useRef(false);
   useEffect(() => {
     const poll = () => {
       setFreeBytes(Paths.availableDiskSpace);
@@ -258,8 +263,15 @@ export function useRecordingSession(wanted: QualityPreset): RecordingSession {
       await beginPart();
       healthRef.current = initialHealth(Date.now());
       apply({ type: "STARTED" });
+      logEvent("rec_start", {
+        session: manifestRef.current?.id,
+        bitRate: preset.bitRate,
+        sampleRate: preset.sampleRate,
+        freeMb: Math.round(Paths.availableDiskSpace / 1048576),
+      });
     } catch (e) {
       console.error("[recording] start failed", e);
+      logEvent("rec_start_failed", { message: messageOf(e) });
       if (
         createdId &&
         manifestRef.current &&
@@ -275,10 +287,12 @@ export function useRecordingSession(wanted: QualityPreset): RecordingSession {
     if (stateRef.current.phase !== "recording") return;
     try {
       recorder.pause();
+      logEvent("rec_pause", { session: manifestRef.current?.id });
       apply({ type: "PAUSE" });
       persist({ status: "paused", durationMs: totalMs() });
     } catch (e) {
       console.error("[recording] pause failed", e);
+      logEvent("rec_pause_failed", { message: messageOf(e) });
       apply({
         type: "INTERRUPT",
         message:
@@ -299,6 +313,7 @@ export function useRecordingSession(wanted: QualityPreset): RecordingSession {
         const now = recorder.uri ?? st.url ?? before;
         if (!st.isRecording) {
           // The recorder would not resume: close this part and start a new one.
+          logEvent("rec_resume_new_part", { session: manifestRef.current?.id });
           await closePart();
           await beginPart();
         } else if (now && now !== before) {
@@ -318,9 +333,11 @@ export function useRecordingSession(wanted: QualityPreset): RecordingSession {
       }
       persist({ status: "recording" });
       healthRef.current = initialHealth(Date.now());
+      logEvent("rec_resume", { session: manifestRef.current?.id, from: phase });
       apply({ type: "RESUME" });
     } catch (e) {
       console.error("[recording] resume failed", e);
+      logEvent("rec_resume_failed", { message: messageOf(e) });
       apply({
         type: "INTERRUPT",
         message:
@@ -348,10 +365,21 @@ export function useRecordingSession(wanted: QualityPreset): RecordingSession {
       try {
         const done = finalizeSession({ ...m, durationMs: totalMs() }, reason);
         manifestRef.current = done;
+        logEvent("rec_saved", {
+          session: done.id,
+          reason,
+          durationSec: done.final?.durationSec,
+          sizeBytes: done.final?.sizeBytes,
+          parts: done.parts.length,
+        });
         setLastSaved(done);
         apply({ type: "STOPPED" });
       } catch (e) {
         console.error("[recording] finalize failed", e);
+        logEvent("rec_finalize_failed", {
+          session: manifestRef.current?.id,
+          message: messageOf(e),
+        });
         apply({
           type: "FAIL",
           message: `Your audio is safe on this phone but could not be finished (${messageOf(e)}). Open the Library tab and tap Recover.`,
@@ -365,6 +393,11 @@ export function useRecordingSession(wanted: QualityPreset): RecordingSession {
     async (message: string) => {
       if (stateRef.current.phase !== "recording") return;
       apply({ type: "INTERRUPT", message });
+      logEvent("rec_interrupt", {
+        session: manifestRef.current?.id,
+        message,
+        atMs: totalMs(),
+      });
       await closePart();
       persist({ status: "interrupted", durationMs: totalMs() });
     },
@@ -406,6 +439,10 @@ export function useRecordingSession(wanted: QualityPreset): RecordingSession {
       );
       healthRef.current = next;
       setSilent(signals.includes("silence"));
+      const nowSilent = signals.includes("silence");
+      if (nowSilent && !silentRef.current)
+        logEvent("rec_silence", { session: manifestRef.current?.id });
+      silentRef.current = nowSilent;
       if (signals.includes("stalled"))
         void interrupt(
           "Recording was interrupted (a call, another app, or a headset disconnecting). Your audio so far is saved.",
@@ -417,8 +454,27 @@ export function useRecordingSession(wanted: QualityPreset): RecordingSession {
 
       const free = Paths.availableDiskSpace;
       setFreeBytes(free);
-      if (expect && remainingSeconds(free, preset.bitRate) < AUTO_STOP_SECONDS)
+      if (
+        expect &&
+        remainingSeconds(free, preset.bitRate) < AUTO_STOP_SECONDS
+      ) {
+        logEvent("rec_storage_stop", { freeMb: Math.round(free / 1048576) });
         void stop("storage");
+      }
+      // One line a minute: the evidence for soak tests (is the file still growing with the screen off?)
+      if (Date.now() - lastHbRef.current >= 60_000) {
+        lastHbRef.current = Date.now();
+        logEvent("hb", {
+          session: manifestRef.current?.id,
+          state: stateRef.current.phase,
+          ms: totalMs(),
+          partBytes: partUriRef.current ? sizeOf(partUriRef.current) : 0,
+          app: AppState.currentState,
+          battery: batteryRef.current,
+          freeMb: Math.round(free / 1048576),
+          meterDb: st.metering ?? null,
+        });
+      }
       if (Date.now() - lastJournalRef.current > 15_000)
         persist({ durationMs: totalMs() });
     };

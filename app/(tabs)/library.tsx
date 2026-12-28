@@ -1,6 +1,8 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Linking, Pressable } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
+import * as DocumentPicker from "expo-document-picker";
+import * as Sharing from "expo-sharing";
 import { Body, Btn, Card, Muted, Notice, Row, Screen, Title } from "@/core/ui";
 import { authClient } from "@/features/auth/authClient";
 import {
@@ -24,6 +26,10 @@ import { listManifests } from "@/features/recording/sessionStore";
 import { stateLabel, type MineState } from "@/features/library/mine";
 import { useMine } from "@/features/library/useMine";
 import { useReference } from "@/features/reference/useReference";
+import { importFile } from "@/features/import/importAudio";
+import { t } from "@/features/i18n/useT";
+import { newOutcomes, snapshot } from "@/features/library/mineChanges";
+import { loadSeen, saveSeen } from "@/features/library/mineSeen";
 
 interface Row_ {
   m: SessionManifest;
@@ -45,6 +51,10 @@ export default function LibraryTab() {
   useReference(); // keeps the offline scholar/series lists fresh whenever the library opens
   const signedIn = Boolean(authClient.getCookie());
   const up = useUploadStore();
+  const [note, setNote] = useState<string | null>(null);
+  const [sharedWaiting, setSharedWaiting] = useState(0);
+  const [seen, setSeen] = useState<Record<string, MineState> | null>(null);
+  useEffect(() => setSeen(loadSeen()), []);
   const { refetch } = mine;
 
   const refresh = useCallback(() => {
@@ -62,6 +72,11 @@ export default function LibraryTab() {
   useFocusEffect(
     useCallback(() => {
       refresh();
+      setSharedWaiting(
+        Sharing.getSharedPayloads().filter(
+          (p) => p.shareType === "audio" || p.shareType === "file",
+        ).length,
+      );
       if (signedIn) void refetch();
     }, [refresh, refetch, signedIn]),
   );
@@ -84,13 +99,87 @@ export default function LibraryTab() {
     setMsg(failed && !failed.ok ? failed.message : null);
   };
 
+  // First run: remember the current review states silently. After that, announce only what is new.
+  const decided = mine.data;
+  useEffect(() => {
+    if (decided && seen === null) {
+      const s = snapshot(decided);
+      saveSeen(s);
+      setSeen(s);
+    }
+  }, [decided, seen]);
+  const outcomes = useMemo(
+    () => (decided && seen ? newOutcomes(seen, decided) : []),
+    [decided, seen],
+  );
+  const acknowledge = () => {
+    if (!decided) return;
+    const s = snapshot(decided);
+    saveSeen(s);
+    setSeen(s);
+  };
+
+  const pickFiles = async () => {
+    setNote(null);
+    try {
+      const r = await DocumentPicker.getDocumentAsync({
+        type: ["audio/*", "application/ogg"],
+        copyToCacheDirectory: true,
+        multiple: true,
+      });
+      if (r.canceled) return;
+      const results = r.assets.map((a) => importFile(a.uri, a.name));
+      const good = results.filter((x) => x.ok).length;
+      const bad = results.flatMap((x) => (x.ok ? [] : [x.message]));
+      const noUpload = results.some((x) => x.ok && !x.format.uploadSupported);
+      setNote(
+        [
+          good > 0 ? t("import.summary", { count: good }) : "",
+          noUpload ? t("import.noUpload") : "",
+          ...bad,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+      refresh();
+    } catch (e) {
+      setMsg(`Could not import: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   return (
     <Screen>
+      {outcomes.length > 0 ? (
+        <Card>
+          <Title>Review results</Title>
+          {outcomes.map((c) => (
+            <Notice key={c.id} tone={c.state === "rejected" ? "error" : "info"}>
+              {`${c.title}: ${stateLabel(c.state)}${c.reason ? `. ${c.reason}` : ""}`}
+            </Notice>
+          ))}
+          <Btn label="Got it" kind="quiet" onPress={acknowledge} />
+        </Card>
+      ) : null}
+      {sharedWaiting > 0 ? (
+        <Card>
+          <Body>{t("share.waiting")}</Body>
+          <Btn
+            label={t("share.review")}
+            onPress={() => router.push("/handle-share")}
+          />
+        </Card>
+      ) : null}
+      {note ? <Notice tone="info">{note}</Notice> : null}
       {msg ? <Notice tone="error">{msg}</Notice> : null}
       {unfinished.map((r) => (
         <RecoveryCard key={r.m.id} manifest={r.m} onChanged={refresh} />
       ))}
 
+      <Btn
+        label={t("import.button")}
+        kind="quiet"
+        onPress={() => void pickFiles()}
+      />
       {waiting.length > 0 ? (
         <Btn
           label={`Upload ${waiting.length} ready recording${waiting.length === 1 ? "" : "s"}`}
@@ -128,6 +217,9 @@ export default function LibraryTab() {
                 <UploadChips sessionId={m.id} ready={ready} />
                 {f.stopReason === "recovered" ? (
                   <StatusChip label="Recovered" tone="info" />
+                ) : null}
+                {m.source === "import" ? (
+                  <StatusChip label="Imported" tone="info" />
                 ) : null}
               </Row>
               <Muted>Tap to listen, add details and trim</Muted>
