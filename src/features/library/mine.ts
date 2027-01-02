@@ -18,6 +18,7 @@ export interface MineItem {
   state: MineState;
   rejectedReason: string | null;
   lectureUrl: string | null;
+  removalRequested?: boolean; // the recorder already asked an admin to remove the approved/published lecture
 }
 
 const STATES: readonly MineState[] = [
@@ -53,6 +54,9 @@ export function parseMineList(raw: unknown): MineItem[] {
       rejectedReason: state === "rejected" ? sOrNull(x.rejectedReason) : null,
       lectureUrl:
         state === "published" && lecture ? sOrNull(lecture.url) : null,
+      removalRequested:
+        typeof x.removalRequestedAt === "string" &&
+        x.removalRequestedAt.length > 0,
     });
   }
   return out;

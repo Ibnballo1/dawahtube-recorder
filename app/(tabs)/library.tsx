@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Linking, Pressable } from "react-native";
+import { Pressable } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as Sharing from "expo-sharing";
@@ -30,6 +30,7 @@ import { importFile } from "@/features/import/importAudio";
 import { t } from "@/features/i18n/useT";
 import { newOutcomes, snapshot } from "@/features/library/mineChanges";
 import { loadSeen, saveSeen } from "@/features/library/mineSeen";
+import { SubmittedCard } from "@/features/library/SubmittedCard";
 
 interface Row_ {
   m: SessionManifest;
@@ -243,26 +244,14 @@ export default function LibraryTab() {
             </Card>
           ) : null}
           {mine.data?.map((it) => (
-            <Card key={it.id}>
-              <Title>{it.title ?? it.speaker ?? "Recording"}</Title>
-              <Muted>
-                {it.createdAt ? new Date(it.createdAt).toLocaleString() : ""}
-                {it.durationSecs ? `, ${formatHms(it.durationSecs)}` : ""}
-              </Muted>
-              <StatusChip label={stateLabel(it.state)} tone={TONE[it.state]} />
-              {it.state === "rejected" ? (
-                <Notice tone="error">
-                  {it.rejectedReason ?? "No reason was given."}
-                </Notice>
-              ) : null}
-              {it.lectureUrl ? (
-                <Btn
-                  label="Open on the website"
-                  kind="quiet"
-                  onPress={() => void Linking.openURL(it.lectureUrl!)}
-                />
-              ) : null}
-            </Card>
+            <SubmittedCard
+              key={it.id}
+              item={it}
+              localSessionId={
+                Object.values(up.jobs).find((j) => j.serverId === it.id)
+                  ?.sessionId ?? null
+              }
+            />
           ))}
         </>
       ) : null}

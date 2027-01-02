@@ -57,6 +57,25 @@ describe("parseMineList", () => {
     ).toBe(1);
     expect(parseMineList({ nope: true })).toEqual([]);
   });
+  it("knows when removal was already requested", () => {
+    expect(
+      parseMineList([
+        {
+          ...base,
+          state: "published",
+          removalRequestedAt: "2026-12-30T10:00:00.000Z",
+        },
+      ])[0]?.removalRequested,
+    ).toBe(true);
+    expect(
+      parseMineList([
+        { ...base, state: "published", removalRequestedAt: null },
+      ])[0]?.removalRequested,
+    ).toBe(false);
+    expect(
+      parseMineList([{ ...base, state: "published" }])[0]?.removalRequested,
+    ).toBe(false);
+  });
   it("labels", () => {
     expect(stateLabel("pending")).toBe("In review");
     expect(stateLabel("removed")).toBe("Removed");
